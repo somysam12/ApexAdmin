@@ -55,6 +55,12 @@ jobs:
           test -s "$RUNNER_TEMP/apex-project/Apex/app/zen.jks"
           chmod +x "$RUNNER_TEMP/apex-project/Apex/gradlew"
 
+      - name: Apply ember UI redesign
+        run: |
+          base64 -d apex-ui-redesign.patch.gz.b64 | gunzip > "$RUNNER_TEMP/apex-ui-redesign.patch"
+          cd "$RUNNER_TEMP/apex-project/Apex"
+          patch --batch -p1 < "$RUNNER_TEMP/apex-ui-redesign.patch"
+
       - name: Build release APKs
         working-directory: ${{ runner.temp }}/apex-project/Apex
         env:
