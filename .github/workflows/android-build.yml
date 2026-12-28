@@ -61,6 +61,12 @@ jobs:
           cd "$RUNNER_TEMP/apex-project/Apex"
           patch --batch -p1 < "$RUNNER_TEMP/apex-ui-redesign.patch"
 
+      - name: Apply compact Apex overlay redesign
+        run: |
+          base64 -d apex-overlay-compact.patch.gz.b64 | gunzip > "$RUNNER_TEMP/apex-overlay-compact.patch"
+          cd "$RUNNER_TEMP/apex-project/Apex"
+          patch --batch -p1 < "$RUNNER_TEMP/apex-overlay-compact.patch"
+
       - name: Build release APKs
         working-directory: ${{ runner.temp }}/apex-project/Apex
         env:
