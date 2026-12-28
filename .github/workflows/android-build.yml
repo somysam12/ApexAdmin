@@ -1,0 +1,79 @@
+name: ApexAdmin Android Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'ApexAdmin_nexus_checked.zip'
+      - '.github/workflows/android-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apexadmin-android-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build release APKs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK and NDK packages
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0" \
+            "ndk;24.0.8215888"
+
+      - name: Extract project archive
+        run: |
+          test -s ApexAdmin_nexus_checked.zip
+          mkdir -p "$RUNNER_TEMP/apex-project"
+          unzip -q ApexAdmin_nexus_checked.zip -d "$RUNNER_TEMP/apex-project"
+          test -f "$RUNNER_TEMP/apex-project/Apex/gradlew"
+          test -f "$RUNNER_TEMP/apex-project/Apex/app/build.gradle"
+          test -s "$RUNNER_TEMP/apex-project/Apex/app/zen.jks"
+          chmod +x "$RUNNER_TEMP/apex-project/Apex/gradlew"
+
+      - name: Build release APKs
+        working-directory: ${{ runner.temp }}/apex-project/Apex
+        env:
+          ANDROID_HOME: ${{ env.ANDROID_HOME }}
+          ANDROID_SDK_ROOT: ${{ env.ANDROID_HOME }}
+        run: ./gradlew --no-daemon --stacktrace clean assembleRelease
+
+      - name: Verify release outputs
+        if: success()
+        run: |
+          APK_DIR="$RUNNER_TEMP/apex-project/Apex/app/build/outputs/apk/release"
+          echo "Release APK directory: $APK_DIR"
+          find "$APK_DIR" -maxdepth 1 -type f -name '*.apk' -printf '%f (%s bytes)\n'
+          test "$(find "$APK_DIR" -maxdepth 1 -type f -name '*.apk' | wc -l)" -ge 1
+          find "$APK_DIR" -maxdepth 1 -type f -name '*.apk' -size +0c | grep -q .
+
+      - name: Upload release APKs
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ApexAdmin-release-apks
+          path: ${{ runner.temp }}/apex-project/Apex/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 14
