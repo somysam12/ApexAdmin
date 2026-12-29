@@ -78,7 +78,7 @@ jobs:
             echo "Using the original ThorApp keystore."
           elif [[ -z "${THORAPP_KEYSTORE_PASSWORD}" && -z "${THORAPP_KEY_ALIAS}" && -z "${THORAPP_KEY_PASSWORD}" ]]; then
             STORE_PASS="$(openssl rand -hex 24)"
-            KEY_PASS="$(openssl rand -hex 24)"
+            KEY_PASS="$STORE_PASS"
             KEYSTORE="$RUNNER_TEMP/thorapp-ci.jks"
             echo "::add-mask::$STORE_PASS"
             echo "::add-mask::$KEY_PASS"
