@@ -44,27 +44,6 @@ jobs:
             "build-tools;34.0.0" \
             "ndk;24.0.8215888"
 
-      - name: Create temporary CI signing key
-        shell: bash
-        run: |
-          set -euo pipefail
-          STORE_PASS="$(openssl rand -hex 24)"
-          KEY_PASS="$(openssl rand -hex 24)"
-          KEYSTORE="$RUNNER_TEMP/thorapp-ci.jks"
-          keytool -genkeypair -v \
-            -keystore "$KEYSTORE" \
-            -storepass "$STORE_PASS" \
-            -keypass "$KEY_PASS" \
-            -alias thorapp-ci \
-            -dname "CN=ThorApp CI,O=Build Pipeline,C=US" \
-            -keyalg RSA -keysize 2048 -validity 3650
-          {
-            echo "ANDROID_KEYSTORE_PATH=$KEYSTORE"
-            echo "ANDROID_KEYSTORE_PASSWORD=$STORE_PASS"
-            echo "ANDROID_KEY_ALIAS=thorapp-ci"
-            echo "ANDROID_KEY_PASSWORD=$KEY_PASS"
-          } >> "$GITHUB_ENV"
-
       - name: Extract source archive
         run: |
           set -euo pipefail
@@ -74,10 +53,52 @@ jobs:
           PROJECT_DIR="$RUNNER_TEMP/thorapp/ThorApp_PUBG484_BGMI47"
           test -f "$PROJECT_DIR/gradlew"
           test -f "$PROJECT_DIR/app/build.gradle"
-          test ! -f "$PROJECT_DIR/app/zen.jks"
+          test -s "$PROJECT_DIR/app/zen.jks"
           rm -f "$PROJECT_DIR/local.properties"
           chmod +x "$PROJECT_DIR/gradlew"
           echo "THORAPP_PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Configure signing
+        shell: bash
+        env:
+          THORAPP_KEYSTORE_PASSWORD: ${{ secrets.THORAPP_KEYSTORE_PASSWORD }}
+          THORAPP_KEY_ALIAS: ${{ secrets.THORAPP_KEY_ALIAS }}
+          THORAPP_KEY_PASSWORD: ${{ secrets.THORAPP_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYSTORE="$THORAPP_PROJECT_DIR/app/zen.jks"
+          if [[ -n "${THORAPP_KEYSTORE_PASSWORD}" && -n "${THORAPP_KEY_ALIAS}" && -n "${THORAPP_KEY_PASSWORD}" ]]; then
+            test -s "$KEYSTORE"
+            keytool -list -keystore "$KEYSTORE" -storepass "$THORAPP_KEYSTORE_PASSWORD" -alias "$THORAPP_KEY_ALIAS" >/dev/null
+            echo "ANDROID_KEYSTORE_PATH=$KEYSTORE" >> "$GITHUB_ENV"
+            echo "ANDROID_KEYSTORE_PASSWORD=$THORAPP_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_ALIAS=$THORAPP_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_PASSWORD=$THORAPP_KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "Using the original ThorApp keystore."
+          elif [[ -z "${THORAPP_KEYSTORE_PASSWORD}" && -z "${THORAPP_KEY_ALIAS}" && -z "${THORAPP_KEY_PASSWORD}" ]]; then
+            STORE_PASS="$(openssl rand -hex 24)"
+            KEY_PASS="$(openssl rand -hex 24)"
+            KEYSTORE="$RUNNER_TEMP/thorapp-ci.jks"
+            echo "::add-mask::$STORE_PASS"
+            echo "::add-mask::$KEY_PASS"
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE" \
+              -storepass "$STORE_PASS" \
+              -keypass "$KEY_PASS" \
+              -alias thorapp-ci \
+              -dname "CN=ThorApp CI,O=Build Pipeline,C=US" \
+              -keyalg RSA -keysize 2048 -validity 3650
+            {
+              echo "ANDROID_KEYSTORE_PATH=$KEYSTORE"
+              echo "ANDROID_KEYSTORE_PASSWORD=$STORE_PASS"
+              echo "ANDROID_KEY_ALIAS=thorapp-ci"
+              echo "ANDROID_KEY_PASSWORD=$KEY_PASS"
+            } >> "$GITHUB_ENV"
+            echo "Original-keystore secrets are not configured; using a temporary CI key for this build."
+          else
+            echo "::error::Set all three repository secrets: THORAPP_KEYSTORE_PASSWORD, THORAPP_KEY_ALIAS, and THORAPP_KEY_PASSWORD."
+            exit 1
+          fi
 
       - name: Build release APKs
         run: ./gradlew --no-daemon --stacktrace clean assembleRelease
