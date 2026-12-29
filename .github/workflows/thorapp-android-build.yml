@@ -1,0 +1,109 @@
+name: ThorApp PUBG 4.8.4 / BGMI 4.7 Build
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'ThorApp_PUBG_4.8.4_BGMI_4.7_CI_SAFE.zip'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: thorapp-android-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build ThorApp release APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install Android SDK and NDK
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0" \
+            "ndk;24.0.8215888"
+
+      - name: Create temporary CI signing key
+        shell: bash
+        run: |
+          set -euo pipefail
+          STORE_PASS="$(openssl rand -hex 24)"
+          KEY_PASS="$(openssl rand -hex 24)"
+          KEYSTORE="$RUNNER_TEMP/thorapp-ci.jks"
+          keytool -genkeypair -v \
+            -keystore "$KEYSTORE" \
+            -storepass "$STORE_PASS" \
+            -keypass "$KEY_PASS" \
+            -alias thorapp-ci \
+            -dname "CN=ThorApp CI,O=Build Pipeline,C=US" \
+            -keyalg RSA -keysize 2048 -validity 3650
+          {
+            echo "ANDROID_KEYSTORE_PATH=$KEYSTORE"
+            echo "ANDROID_KEYSTORE_PASSWORD=$STORE_PASS"
+            echo "ANDROID_KEY_ALIAS=thorapp-ci"
+            echo "ANDROID_KEY_PASSWORD=$KEY_PASS"
+          } >> "$GITHUB_ENV"
+
+      - name: Extract source archive
+        run: |
+          set -euo pipefail
+          test -s ThorApp_PUBG_4.8.4_BGMI_4.7_CI_SAFE.zip
+          mkdir -p "$RUNNER_TEMP/thorapp"
+          unzip -q ThorApp_PUBG_4.8.4_BGMI_4.7_CI_SAFE.zip -d "$RUNNER_TEMP/thorapp"
+          PROJECT_DIR="$RUNNER_TEMP/thorapp/ThorApp_PUBG484_BGMI47"
+          test -f "$PROJECT_DIR/gradlew"
+          test -f "$PROJECT_DIR/app/build.gradle"
+          test ! -f "$PROJECT_DIR/app/zen.jks"
+          rm -f "$PROJECT_DIR/local.properties"
+          chmod +x "$PROJECT_DIR/gradlew"
+          echo "THORAPP_PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Build release APKs
+        run: ./gradlew --no-daemon --stacktrace clean assembleRelease
+        working-directory: ${{ env.THORAPP_PROJECT_DIR }}
+        env:
+          ANDROID_HOME: ${{ env.ANDROID_HOME }}
+          ANDROID_SDK_ROOT: ${{ env.ANDROID_HOME }}
+
+      - name: Verify release APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK_DIR="$THORAPP_PROJECT_DIR/app/build/outputs/apk/release"
+          mapfile -t APKS < <(find "$APK_DIR" -maxdepth 1 -type f -name '*.apk' -size +0c | sort)
+          test "${#APKS[@]}" -ge 1
+          for apk in "${APKS[@]}"; do
+            echo "Checking $(basename "$apk")"
+            "$ANDROID_HOME/build-tools/34.0.0/zipalign" -c -p 4 "$apk"
+            "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose --print-certs "$apk"
+          done
+          printf '%s\\n' "${APKS[@]}" > "$RUNNER_TEMP/thorapp-apk-list.txt"
+
+      - name: Upload release APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: ThorApp-PUBG-4.8.4-BGMI-4.7-release
+          path: ${{ env.THORAPP_PROJECT_DIR }}/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 14
