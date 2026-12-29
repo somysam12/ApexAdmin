@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'ThorApp_PUBG_4.8.4_BGMI_4.7_CI_SAFE.zip'
+      - '.github/workflows/thorapp-android-build.yml'
   workflow_dispatch:
 
 permissions:
